@@ -152,22 +152,35 @@ gh workflow run deploy-all.yml -R GenzLTD/deploy-orchestrator \
 
 ---
 
-## 七、当前可部署状态（Dell 侧已解锁）
+## 七、当前可部署状态（**2026-12-12 复核，推翻 11 月的「幂等」结论**）
 
-| 检查项 | 状态 |
-|---|---|
-| 五项配置 | ✅ 齐（`配置齐全；SSH 用户=ubuntu`） |
-| 目标仓 `deploy-106.yml` 可 dispatch | ✅ thomas-core(main) / looma-zervi(feat/core-selfcontained) |
-| 分支头与线上一致（幂等） | ✅ core `35f0465` / looma `62cfa10` |
-| 106 套件版本 | ✅ `7676443b`（v2.3.0） |
-| 跨仓互斥 | ✅ 两仓均 0 个 run 在跑 |
-| 编排仓可运行 | ✅ 私有仓，`attempt=1` 直接 success |
+2026-12-12 在 106 上用 `/health` 的 `git_commit` 实测：
 
-按默认参数触发即为**真部署**（`verify_only` 默认 `false`、`skip_*` 默认 `false`、`run_infra` 默认 `true`）：
+| 组件 | 线上实际 | 编排/钉版原值 | 结论 |
+|---|---|---|---|
+| looma | `f920b96f`（main 头，12-12 07:41） | 钉 `61a99245`；workflow 默认 ref `feat/core-selfcontained`=`62cfa10`（11-09） | **默认参数跑 = 生产回退 33 提交 / 105 文件** |
+| thomas | `72880537`（main 头，12-07） | 钉 `c2e854ce` | 钉版过期 9 提交；默认 `core_ref=main` 恰好等于线上，属幂等 |
+
+looma 的 `main` 现在有 `push: [main] + paths: backend/**` 自动部署（今天 03:52/05:55/07:16/07:41 四次 push 均 success），**代码已在线上，不需要再走编排**。
+
+### 三条禁令（替代原来的「按默认参数触发即为真部署」）
+
+1. **不要**再按默认参数触发 `deploy-all.yml`——`looma_ref` 默认值指向 11 月分支，会回退生产。
+2. 真要跑编排，必须显式 `-f looma_ref=main`；`skip_core` 按需（thomas 已等于 main 头，跳过可缩小面）。
+3. **不要**用 `run_infra=false` 换重启——`restart_services` 挂在 infra job 里，`run_infra=false` 会连重启一起跳过，新代码不进进程。
+
+### 招聘会（jobfair）开关
+
+jobfair 的 8 组蓝图由 `looma.env` 的 `JOBFAIR_ENABLED` 门控（`app.py` 里 `if app.config.get("JOBFAIR_ENABLED")` 才注册）。默认 `false` 时全部 404，代码在场也像「未部署」。模板已补该键，见 `infra/env-templates/looma.env.example`。
+
+内测期已知限制：短信无供应商许可，`send-code` 只入库 + 打日志，生产不回 `dev_code`；真机自测从 `sms_code_sessions` 的 sha256 反解 6 位码（已实测可行）。
 
 ```bash
+# 只验收不部署（唯一安全的默认用法）
+gh workflow run deploy-all.yml -R GenzLTD/deploy-orchestrator -f verify_only=true
+
+# 真要部署 looma（会真换版本，先确认线上 sha 与目标 ref 一致）
 gh workflow run deploy-all.yml -R GenzLTD/deploy-orchestrator \
-  -f restart_services=true
+  -f looma_ref=main -f skip_core=true -f restart_services=true
 ```
 
-`restart_services` 默认 `false`，只决定 infra 跑完是否重启三服务，不挡部署；要新单元进进程就显式打开。注意这一步会真部署 thomas-core `main` 与 looma `feat/core-selfcontained` 到 106——因两头与线上一致，属幂等重部署，不改变线上版本。

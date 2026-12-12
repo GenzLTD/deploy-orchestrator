@@ -2,12 +2,14 @@
   "$schema_comment": "106 stack 钉版清单。编排仓真相源；不持密钥。改 tip 须整组发布/回滚，勿只改单项。",
   "name": "106-mainland",
   "host": "106.52.73.17",
-  "as_of": "2026-11-18",
+  "as_of": "2026-12-12",
   "phase": "align-systemd+ollama-sidecar",
   "notes": [
     "业务面仍用 systemd 三件套（looma + thomas + gfcc）；Ollama 仅 Docker 边车，禁止整栈 compose 替换。",
     "支付/stub/灌数冻结见 docs/106_STACK_ALIGN_SCOPE.md。",
-    "looma tip 对齐分轨合入 61a99245（#55）；thomas tip 仍 c2e854ce，待分轨 tip 同步后改钉（D2）。",
+    "2026-12-12 实测线上（/health git_commit）：looma=f920b96f（main 头）、thomas=72880537（main 头）。此前钉的 looma 61a99245 / thomas c2e854ce 均已过期，按旧钉回滚会退掉 11-09 以来的全部提交。",
+    "looma 的部署 ref 默认值 feat/core-selfcontained 停在 62cfa10（2026-11-09），已落后线上 33 提交 / 105 文件；用它跑 deploy-all 属于生产回退，改用 main 或显式传 looma_ref。",
+    "招聘会蓝图由 looma.env 的 JOBFAIR_ENABLED 门控（见 infra/env-templates/looma.env.example）：关=8 组端点全 404，开=注册（其中读路径需 jobseeker_core 授权，否则 403 consent_required）。",
     "ollama 镜像钉 @sha256:910d0d81…（与 106 RepoDigests 一致）；compose 见 infra/ollama/docker-compose.yml。"
   ],
   "components": {
@@ -16,7 +18,7 @@
       "dir": "/home/ubuntu/looma",
       "port": 5200,
       "bind": "127.0.0.1",
-      "sha": "61a99245696d54632fd30a5be8a296ec252cb818",
+      "sha": "f920b96f6a867fe4511c19e34a358d54acdb9290",
       "sha_kind": "deploy_tip",
       "health": "http://127.0.0.1:5200/health"
     },
@@ -25,13 +27,12 @@
       "dir": "/home/ubuntu/thomas",
       "port": 5300,
       "bind": "127.0.0.1",
-      "sha": "c2e854ce646b6f725f8b953fd128644f019eb459",
+      "sha": "72880537b6176f2c78da4856cbd908db6aecc585",
       "sha_kind": "deploy_tip",
       "repo": "GenzLTD/thomas-core",
       "pin_file": "backend/THOMAS_CORE_PIN",
       "health": "http://127.0.0.1:5300/health",
-      "ledger": "/home/ubuntu/looma/data/looma.db",
-      "pending": "sync dual-track tip so /health exposes ollama_ok + rag_privacy_mode (Dell D2/V10)"
+      "ledger": "/home/ubuntu/looma/data/looma.db"
     },
     "gfcc": {
       "unit": "gfcc-kernel",
