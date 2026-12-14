@@ -101,6 +101,38 @@ else
 fi
 rm -rf "$T"
 
+# ---------------------------------------------------------------- 6 api 站点条件渲染
+# 2026-12-14：把 api.szbolent.com 收进套件时踩的一个坑——写了 ssl_certificate 而证书不存在，
+# nginx -t 必挂、回滚会把整站摘掉。所以「有证书才渲染 443」这条判据必须在两种形态下都验。
+SC_RENDER() {  # SC_RENDER <outdir> [extra args...]
+  local out="$1"; shift
+  BOOTSTRAP_HOST_OS=Darwin "${KIT_DIR}/bootstrap.sh" render --user=ubuntu --base=/home/ubuntu \
+    --take-default --wp-upstream=45.76.84.90 "$@" --out="$out" >/dev/null 2>&1
+}
+SC_RENDER /tmp/_sc_a &&
+SC_RENDER /tmp/_sc_b --api-tls=off || bad "api 站点条件的两次 render 失败"
+A=/tmp/_sc_a/nginx/api.szbolent.com.conf
+B=/tmp/_sc_b/nginx/api.szbolent.com.conf
+if [ -f "$A" ] && [ -f "$B" ]; then
+  probs=""
+  grep -q '@[A-Za-z_][A-Za-z0-9_]*@' "$A" && probs="${probs} auto 形态残留占位符;"
+  grep -q '@[A-Za-z_][A-Za-z0-9_]*@' "$B" && probs="${probs} off 形态残留占位符;"
+  grep -q '^# [<>]\{3\} ' "$A" && probs="${probs} auto 形态残留标记行;"
+  grep -q '^# [<>]\{3\} ' "$B" && probs="${probs} off 形态残留标记行;"
+  grep -qE '^[[:space:]]*listen 443' "$A" || probs="${probs} auto 形态缺 443;"
+  grep -qE '^[[:space:]]*listen 443' "$B" && probs="${probs} off 形态不该有 443;"
+  grep -qE '^[[:space:]]*ssl_certificate ' "$B" && probs="${probs} off 形态不该有 ssl_certificate;"
+  grep -qE '^[[:space:]]*return 301 https' "$B" && probs="${probs} off 形态不该有 80→443 跳转;"
+  if [ -z "$probs" ]; then
+    ok "api 站点：auto 有 443、off 是纯 80，且无占位符/标记残留"
+  else
+    bad "api 站点渲染异常：${probs}"
+  fi
+else
+  bad "render 未产出 nginx/api.szbolent.com.conf"
+fi
+rm -rf /tmp/_sc_a /tmp/_sc_b
+
 # ---------------------------------------------------------------- 汇总
 echo
 if [ "$failn" = "0" ]; then

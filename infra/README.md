@@ -1,9 +1,13 @@
-# 106-deploy-kit v2.4
+# 106-deploy-kit v2.5
 
 目标机部署套件（nginx / systemd / .env / 账本 drop-in + 只读验收）。
 入口文档是中文名的 `部署手册.md`。**本包不含任何密钥值。**
 
 v2.4：门面 `/` 与 `/v1/endpoints` 仅回环可访问；`verify` 增加三端口绑定探测（`:5300` 非回环只 warn）。
+
+v2.5：`api.szbolent.com` 站点收进套件（`nginx/api.szbolent.com.conf.in`）——443 段与 80→443 跳转
+按「`--api-ssl-dir` 下 crt+key 在位」条件渲染，`/circle` 反代 `@GFCC_PORT@` 且日志格式按主机有无
+`circle_redact` 降级。此前这份配置只存在于 106 的 `/etc/nginx/sites-available/`，换机即丢。
 
 ## 解压
 
@@ -18,7 +22,7 @@ macOS 双击解压、或 `unzip` 后手动改名，也都可以。
 ## 三条命令
 
     cd 106-deploy-kit && chmod +x bootstrap.sh
-    bash tests/selfcheck.sh                            # 任意机器，先跑这个（8 项）
+    bash tests/selfcheck.sh                            # 任意机器，先跑这个（9 项）
     sudo ./bootstrap.sh preflight                      # 目标机只读体检：0=可继续，2=有阻断，3=站错机器
     ./bootstrap.sh render --offline --out=/tmp/r       # 任意机器可跑，校对渲染结果
 

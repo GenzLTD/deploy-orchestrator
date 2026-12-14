@@ -11,6 +11,8 @@
 # CORE_PORT=5300
 # GFCC_PORT=5211
 # WP_UPSTREAM=45.76.84.90
+# API_SSL_DIR=/etc/nginx/ssl/api.szbolent.com   # api 站点证书目录；crt+key 都在位才渲染 443
+# API_TLS=auto                                  # auto | on | off
 # NGINX_MODE=auto
 # TAKE_DEFAULT=1
 

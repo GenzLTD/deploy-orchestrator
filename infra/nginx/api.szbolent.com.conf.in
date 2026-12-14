@@ -1,0 +1,198 @@
+# api.szbolent.com —— CN 小程序 / 鸿蒙 / iOS 的 API 入口 → 本机宿主端口（默认 5200）
+# 口径对齐 looma.conf：公开放 /health 与 /v1/*；/ 与 /v1/endpoints 只对回环放行（防门户/枚举泄漏）。
+#
+# 占位符（宿主端口 / GFCC 端口 / ACME 根 / 证书目录 / 脱敏日志格式名）由 bootstrap.sh 的
+# render_file 替换；本文件里凡是 @…@ 形式的都是占位符，`grep '@'` 就能看到还没替换的。
+#
+# 两个可选段（标记行永远不输出，条件不满足时整段剔除；标记后缀必须是 _BEGIN/_END）：
+#   API_TLS_REDIRECT → 80 上的 301 跳转
+#   API_TLS_443      → 443 server 块
+#   判据：证书目录下 crt 与 key 同时存在才渲染。写了 ssl_certificate 而证书不存在，
+#   `nginx -t` 直接失败，回滚会把整站摘掉（2026-11-17 第一次加 443 时踩的就是这个坑）。
+#   所以无证书的机器（新机首次引导 / 预发）拿到的是纯 80 站点：功能不缺，只是不加密。
+#
+# 脱敏日志：/circle 的 access_log 要 redact ?i= 邀请码 / ?h= 交接码，靠 nginx.conf 里手写的
+#   log_format circle_redact（不在本套件内）。主机上没有那个定义时，安装脚本把格式名渲染成空
+#   （退回默认 combined）——不脱敏是配置问题，nginx -t 挂掉是事故。
+
+# ── 80：ACME + 跳 HTTPS ──
+server {
+    listen 80;
+    listen [::]:80;
+    server_name api.szbolent.com;
+
+    client_max_body_size 20m;
+
+    location /.well-known/acme-challenge/ {
+        root @CERTBOT_ROOT@;
+        default_type "text/plain";
+        allow all;
+    }
+
+    # >>> API_TLS_REDIRECT_BEGIN
+    # 证书就绪后 80 只做跳转。注意 server 级 return 在 rewrite 阶段生效、先于 location 匹配，
+    # 所以有证书时下面这组 location（含 ACME）形同虚设；要跑 webroot 续期就先 --api-tls=off。
+    return 301 https://$host$request_uri;
+    # <<< API_TLS_REDIRECT_END
+
+    location = / {
+        allow 127.0.0.1;
+        allow ::1;
+        deny all;
+        proxy_pass http://127.0.0.1:@LOOMA_PORT@;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 30s;
+    }
+
+    location = /v1/endpoints {
+        allow 127.0.0.1;
+        allow ::1;
+        deny all;
+        proxy_pass http://127.0.0.1:@LOOMA_PORT@;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 30s;
+    }
+
+    location = /v1/endpoints/ {
+        allow 127.0.0.1;
+        allow ::1;
+        deny all;
+        proxy_pass http://127.0.0.1:@LOOMA_PORT@;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 30s;
+    }
+
+    location /v1/ {
+        proxy_pass http://127.0.0.1:@LOOMA_PORT@;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 90s;
+    }
+
+    location = /health {
+        proxy_pass http://127.0.0.1:@LOOMA_PORT@;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 10s;
+    }
+
+    location / {
+        return 404;
+    }
+}
+
+# >>> API_TLS_443_BEGIN
+# ── 443：证书在 @API_SSL_DIR@（106 用腾讯云 TrustAsia DV，2026-11-16 起）──
+# 换 letsencrypt 就把下面两个文件名改成 fullchain.pem / privkey.pem，
+# 并把 --api-ssl-dir= 指到 /etc/letsencrypt/live/szbolent.com。
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    server_name api.szbolent.com;
+
+    ssl_certificate     @API_SSL_DIR@/api.szbolent.com_bundle.crt;
+    ssl_certificate_key @API_SSL_DIR@/api.szbolent.com.key;
+    ssl_session_timeout 1d;
+    ssl_session_cache shared:SSL:10m;
+    ssl_protocols TLSv1.2 TLSv1.3;
+
+    client_max_body_size 20m;
+
+    location = / {
+        allow 127.0.0.1;
+        allow ::1;
+        deny all;
+        proxy_pass http://127.0.0.1:@LOOMA_PORT@;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_read_timeout 30s;
+    }
+
+    location = /v1/endpoints {
+        allow 127.0.0.1;
+        allow ::1;
+        deny all;
+        proxy_pass http://127.0.0.1:@LOOMA_PORT@;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_read_timeout 30s;
+    }
+
+    location = /v1/endpoints/ {
+        allow 127.0.0.1;
+        allow ::1;
+        deny all;
+        proxy_pass http://127.0.0.1:@LOOMA_PORT@;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_read_timeout 30s;
+    }
+
+    location /v1/ {
+        proxy_pass http://127.0.0.1:@LOOMA_PORT@;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_read_timeout 90s;
+    }
+
+    location = /health {
+        proxy_pass http://127.0.0.1:@LOOMA_PORT@;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_read_timeout 10s;
+    }
+
+    # 围坐（gfcc）页面走同域，不单开域名
+    location = /circle {
+        return 301 /circle/;
+    }
+
+    location /circle/ {
+        proxy_pass http://127.0.0.1:@GFCC_PORT@;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_read_timeout 60s;
+        access_log /var/log/nginx/circle.access.log @CIRCLE_LOG_FORMAT@;
+    }
+
+    location / {
+        return 404;
+    }
+}
+# <<< API_TLS_443_END

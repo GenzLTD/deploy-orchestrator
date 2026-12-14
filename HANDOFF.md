@@ -30,7 +30,7 @@
 | 验收器改动 | conformance 仓：`${VAR:-默认值}` 插值、`--tracks`、`--prod`、`--print-config` |
 | 实测 | 2026-12-14 `--only L0,L7 --prod --tracks cn` → PASS；106 `looma_sha=6a92b85`、`llm_provider=deepseek` |
 | 域名迁移 | 2026-12-14：`api.genz.ltd` → `api.szbolent.com`（旧域名已无 A 记录），两仓默认值/文档已统一 |
-| 待确认 | `api.szbolent.com` 当前 A 记录指向 **106.52.73.17**（境内轨），该机无 443、nginx 未声明该 server_name，故 `--tracks both` 用默认值必然红；SG 侧加 server_name/证书或改 A 记录后才可用 |
+| 待确认 | `api.szbolent.com` 当前 A 记录指向 **106.52.73.17**（境内轨）。**106 侧 443 已就绪**：`sites-enabled/api.szbolent.com.conf` → `sites-available/`（2026-11-16 起），腾讯云 TrustAsia DV，CN=`api.szbolent.com`，有效期 2026-11-16→2027-02-14，链验证通过，回环 `/health` 200。缺的不是 443，而是**这条 A 记录指向了境内机**（应指 SG）或 **SG 侧没有对应站点**——从本机测海外轨时 SNI=`api.szbolent.com` 会被本地出口重置（`curl: (35)`），属本地网络，不是 106 的故障 |
 | 上线前 | ①`ORCH_TOKEN` 能读 `GenzLTD/conformance`；②conformance 先合进 main（job 取 `main`）；③`verify_only=true` 跑一次确认门禁绿 |
 
 **边界**：门禁只证明"服务在 + 鉴权边界在"，不证明业务成功路径；L1–L6 仍只在联调态跑。
@@ -49,7 +49,8 @@
 | `BOARD=404` 只打印不断言 | ✅ 已定口径。80 的 `default_server` 是 `looma.conf`（`server_name _`），`/` 仅回环反代 `:5200`，其余 `return 404` → `404` = 未泄漏门户（预期）、`200` = 团队看板上线（仅回环）；`403`/`5xx`/`000` 判红。**实测两值都出现且都放行**：`07:22` 那次 `404`（旧进程，`/` 无路由），`49242542562` 是 `200`（新构建带看板，且预检 `08:16` 就已 `200`，换进程发生在两轮之间，不在 CI 里）——断言任一固定值都会误红 |
 | `restart_services=true` 那条路 | ✅ 已验（`49242542562`）。`按需重启` 步 `systemctl restart` 三服务 + `sleep 5` 后 `is-active` 全 `active`；验收 `INACTIVE=(none)`、`STABLE_LOOMA=1`/`STABLE_CORE=1`、`WAIT_*=5s`（结论：阻塞式重启让 verify 看不到 `activating` 抖动，稳定等待只兜"CI 报成功但进程没换"那一档） |
 | `thomas` 监听口径 | ✅ stack 对齐项 A 已落：`BIND=127.0.0.1:5300 127.0.0.1:5211 127.0.0.1:5200`，verify 不再打 `0.0.0.0:5300` warning |
-| `conformance_tracks=both` | ⏳ 仍红且属预期：`api.szbolent.com` 的 A 指向 106（无 443、nginx 未声明该 `server_name`），SG 侧未就绪。不在验收器里放宽 |
+| `conformance_tracks=both` | ⏳ 仍红且属预期，但**原因不是缺 443**（106 侧 443 已就绪，见上一表「待确认」行）：`api.szbolent.com` 的 A 指向境内 106，而海外轨期望 SG 的 `vultr / openai / qcc_configured=false / join_pin` 口径；实测 106 的 443 `/health` 返回 `looma / deepseek / qcc_configured=true / looma_sha_kind=deploy_tip`，两边口径不同源。要么把 A 改指 SG，要么显式重定义海外轨。不在验收器里放宽 |
+| `api.szbolent.com` 站点归属 | ✅ 已收进套件：`infra/nginx/api.szbolent.com.conf.in`（v2.5）。端口/ACME 根/证书目录/日志格式占位符化，443 段与 80→443 跳转按「crt+key 在位」条件渲染；`/circle` 反代 `@GFCC_PORT@`。此前该文件只存在于 106 的 `/etc/nginx/sites-available/`，换机即丢 |
 | Actions Node20 弃用告警 | ⏳ 3 仓 9 处（`checkout@v4` / `setup-python@v5` / `upload-artifact@v4`），现在只是 warning，到期会红 |
 
 ---

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ============================================================================
-# 目标机引导脚本  bootstrap.sh  v2.3
+# 目标机引导脚本  bootstrap.sh  v2.5
 #
 # 职责边界（刻意窄）：
 #   本脚本只装「基础设施」——OS 包、目录、systemd 单元、nginx 站点、ufw、.env 骨架。
@@ -33,6 +33,7 @@
 #   --gfcc-port=5211       GFCC 端口
 #   --unit-prefix=shadow-  单元名前缀（演练 coexist 用，避免覆盖既有单元）
 #   --wp-upstream=45.76.84.90  门户 /wp-json 上游；留空则整段不渲染
+#   --api-tls=auto|on|off  api 站点 443 段（auto=证书在位才渲染）  --api-ssl-dir=<dir> 证书目录
 #   --no-nginx             不碰 nginx
 #   --take-default         允许抢占 80 default_server（会删 sites-enabled/default）
 #   --no-ppa               禁止添加 deadsnakes PPA
@@ -44,7 +45,7 @@ set -euo pipefail
 
 KIT_DIR="$(cd "$(dirname "$0")" && pwd)"
 # 刻意不叫 VERSION：preflight 会 source /etc/os-release，那个文件里也有 VERSION
-KIT_VERSION="2.4.0"
+KIT_VERSION="2.5.0"
 TS="$(date +%Y%m%d-%H%M%S)"
 # 允许用环境变量伪造主机类型：仅用于在 Linux 上回归「站错机器」分支，正常运行不要设
 HOST_OS="${BOOTSTRAP_HOST_OS:-$(uname -s 2>/dev/null || echo unknown)}"
@@ -61,6 +62,11 @@ NGINX_MODE=auto          # auto | skip
 WP_UPSTREAM=""
 PORTAL_ROOT="/var/www/szbolent.com/dist"
 CERTBOT_ROOT="/var/www/certbot"
+# api.szbolent.com 的证书目录（106 用腾讯云 TrustAsia DV，2026-11-16 起）
+API_SSL_DIR="/etc/nginx/ssl/api.szbolent.com"
+API_TLS=auto             # auto（crt+key 在位才渲染 443）| on | off
+# /circle 访问日志用的脱敏 log_format（定义在 nginx.conf，不属本套件）；主机没有时渲染成空
+CIRCLE_LOG_FORMAT="circle_redact"
 PYTHON_VERSION="3.12"
 PYTHON_BIN=""
 WITH_PPA=auto            # auto | no
@@ -83,7 +89,7 @@ run() {
 }
 
 usage() {
-  sed -n '2,45p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,43p' "$0" | sed 's/^# \{0,1\}//'
   echo
   echo "命令：preflight | infra | secrets | verify | render | all"
 }
@@ -111,6 +117,8 @@ while [ $# -gt 0 ]; do
     --unit-prefix=*)  UNIT_PREFIX="${1#*=}" ;;
     --wp-upstream=*)  WP_UPSTREAM="${1#*=}" ;;
     --portal-root=*)  PORTAL_ROOT="${1#*=}" ;;
+    --api-ssl-dir=*)  API_SSL_DIR="${1#*=}" ;;
+    --api-tls=*)      API_TLS="${1#*=}" ;;
     --python=*)       PYTHON_VERSION="${1#*=}" ;;
     --no-nginx)       NGINX_MODE=skip ;;
     --take-default)   TAKE_DEFAULT=1 ;;
@@ -127,6 +135,11 @@ while [ $# -gt 0 ]; do
 done
 
 [ -n "$CMD" ] || { usage; exit 1; }
+
+case "$API_TLS" in
+  auto|on|off) ;;
+  *) die "未知 --api-tls 取值：${API_TLS}（只认 auto | on | off）" ;;
+esac
 
 # ---------------------------------------------------------------- 运行位置守卫
 # 2026-11-10 事故：在 Mac 上按手册跑 preflight/infra/render，三条都停在
@@ -218,6 +231,8 @@ render_file() {  # render_file <src.in> <dst> [extra-sed...]
       -e "s|@WP_UPSTREAM@|$WP_UPSTREAM|g" \
       -e "s|@PORTAL_ROOT@|$PORTAL_ROOT|g" \
       -e "s|@CERTBOT_ROOT@|$CERTBOT_ROOT|g" \
+      -e "s|@API_SSL_DIR@|$API_SSL_DIR|g" \
+      -e "s|@CIRCLE_LOG_FORMAT@|$CIRCLE_LOG_FORMAT|g" \
       "$@" "$src" > "$dst"
 }
 
@@ -580,6 +595,45 @@ install_dropin() {  # install_dropin <unit> <envfile1> <envfile2> <keep-extra-en
   install_prepared "$tmpf" "$dst" 644 "$label"
 }
 
+# ---------------------------------------------------------------- nginx 站点渲染
+# 443 段：证书不在位就整段不渲染。写了 ssl_certificate 而文件不存在，nginx -t 必然失败，
+# 回滚会把整站摘掉——2026-11-17 给 api 站点加 443 时就踩过这个坑，所以判据写在代码里而不是注释里。
+api_tls_should_render() {
+  case "$API_TLS" in
+    on)  return 0 ;;
+    off) return 1 ;;
+  esac
+  # 离线渲染（Mac/Win）看不到证书，按「线上 106 有证书」渲染，产物才能与线上直接 diff；
+  # 想看无证书形态就用 --api-tls=off。
+  if [ "$OFFLINE" = "1" ]; then return 0; fi
+  [ -f "${API_SSL_DIR}/api.szbolent.com_bundle.crt" ] && [ -f "${API_SSL_DIR}/api.szbolent.com.key" ]
+}
+
+# /circle 的 access_log 要脱敏（?i= 邀请码 / ?h= 交接码）。那个 log_format 在 nginx.conf 里、
+# 不属本套件；主机上没有它就把格式名渲染成空（退回默认 combined），
+# 别让 nginx -t 因为 unknown log format 挂掉——脱敏掉了是配置问题，起不来是事故。
+circle_log_format() {
+  if [ "$OFFLINE" = "1" ]; then printf '%s' "$CIRCLE_LOG_FORMAT"; return 0; fi
+  if grep -rqs 'log_format[[:space:]]\+circle_redact' /etc/nginx/ 2>/dev/null; then
+    printf '%s' "$CIRCLE_LOG_FORMAT"
+  else
+    printf '%s' ''
+  fi
+}
+
+# 三份站点统一渲染：install_nginx 与 render 共用，避免两处各写一遍然后漂移。
+render_nginx_sites() {  # render_nginx_sites <outdir> <default_flag>
+  local out="$1" default_flag="$2" tls_keep=""
+  render_file "$KIT_DIR/nginx/looma.conf.in" "$out/looma.conf" -e "s|@DEFAULT_FLAG@|${default_flag}|g"
+  render_file "$KIT_DIR/nginx/szbolent.com.conf.in" "$out/szbolent.com.conf"
+  strip_if_empty "$out/szbolent.com.conf" "WP_UPSTREAM" "$WP_UPSTREAM"
+
+  render_file "$KIT_DIR/nginx/api.szbolent.com.conf.in" "$out/api.szbolent.com.conf"
+  if api_tls_should_render; then tls_keep=1; fi
+  host_block "$out/api.szbolent.com.conf" "API_TLS_REDIRECT" "$tls_keep"
+  host_block "$out/api.szbolent.com.conf" "API_TLS_443" "$tls_keep"
+}
+
 install_nginx() {
   if [ "$NGINX_MODE" = "skip" ]; then
     say "跳过 nginx（--no-nginx）"
@@ -587,7 +641,6 @@ install_nginx() {
   fi
 
   local avail=/etc/nginx/sites-available enabled=/etc/nginx/sites-enabled
-  local tpl="$KIT_DIR/nginx/looma.conf.in"
   local tmp; tmp="$(mktemp -d)"
 
   # 决定 looma 站点是否抢 default_server。
@@ -603,13 +656,20 @@ install_nginx() {
     warn "已存在 default_server（${owners}），本套件站点不抢默认（IP 直连仍进原站点）"
   fi
 
-  render_file "$tpl" "$tmp/looma.conf" -e "s|@DEFAULT_FLAG@|$default_flag|g"
-  render_file "$KIT_DIR/nginx/szbolent.com.conf.in" "$tmp/szbolent.com.conf"
-  strip_if_empty "$tmp/szbolent.com.conf" "WP_UPSTREAM" "$WP_UPSTREAM"
+  CIRCLE_LOG_FORMAT="$(circle_log_format)"
+  render_nginx_sites "$tmp" "$default_flag"
+  if api_tls_should_render; then
+    say "api 站点：证书在位（${API_SSL_DIR}）→ 渲染 80 + 443"
+  else
+    say "api 站点：无证书 → 只渲染 80（不写 ssl_certificate，免得 nginx -t 失败）"
+  fi
+  if [ -z "$CIRCLE_LOG_FORMAT" ]; then
+    warn "nginx 未定义 log_format circle_redact → /circle 日志退回默认格式（邀请码 ?i= 不再脱敏）"
+  fi
 
   # 备份 → 安装 → 测试 → 失败回滚。内容没变就不动文件（幂等）
-  local f changed=0
-  for f in looma.conf szbolent.com.conf; do
+  local f changed=0 sites="looma.conf szbolent.com.conf api.szbolent.com.conf"
+  for f in $sites; do
     if [ -f "$avail/$f" ] && cmp -s "$tmp/$f" "$avail/$f"; then   # dry-run 也比对，理由同上
       say "  nginx ${f}：无变化 ✅"
       continue
@@ -630,7 +690,7 @@ install_nginx() {
     if ! nginx -t 2>"$tmp/err"; then
       warn "nginx -t 失败，回滚："
       sed 's/^/    /' "$tmp/err" >&2
-      for f in looma.conf szbolent.com.conf; do
+      for f in $sites; do
         if [ -f "$avail/$f.bak-$TS" ]; then
           cp -a "$avail/$f.bak-$TS" "$avail/$f"
         else
@@ -644,7 +704,7 @@ install_nginx() {
     say "nginx：已 reload ✅"
   fi
   rm -rf "$tmp"
-  say "nginx：looma.conf + szbolent.com.conf 就位 ✅"
+  say "nginx：looma.conf + szbolent.com.conf + api.szbolent.com.conf 就位 ✅"
 }
 
 ufw_note() {
@@ -1002,9 +1062,8 @@ render() {
 
   local flag=""
   if [ "$TAKE_DEFAULT" = "1" ]; then flag=" default_server"; fi
-  render_file "$KIT_DIR/nginx/looma.conf.in" "$out/nginx/looma.conf" -e "s|@DEFAULT_FLAG@|$flag|g"
-  render_file "$KIT_DIR/nginx/szbolent.com.conf.in" "$out/nginx/szbolent.com.conf"
-  strip_if_empty "$out/nginx/szbolent.com.conf" "WP_UPSTREAM" "$WP_UPSTREAM"
+  CIRCLE_LOG_FORMAT="$(circle_log_format)"
+  render_nginx_sites "$out/nginx" "$flag"
 
   render_file "$KIT_DIR/env-templates/looma.env.example"  "$out/env/looma.env"
   render_file "$KIT_DIR/env-templates/thomas.env.example" "$out/env/thomas.env"
