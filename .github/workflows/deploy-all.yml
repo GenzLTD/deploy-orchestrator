@@ -55,6 +55,17 @@ on:
         description: '只验收，不部署'
         type: boolean
         default: false
+      conformance_gate:
+        description: '发布后置只读契约验收（L0/L7：两轨 /health + 401/403 信封）'
+        type: boolean
+        default: true
+      conformance_tracks:
+        description: '验收轨：cn=只验 106；both=两轨（要求两轨 pin 已对齐）'
+        type: choice
+        options:
+          - cn
+          - both
+        default: cn
 
 concurrency:
   group: deploy-all-106
@@ -304,3 +315,53 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
           exit $fail
+
+  # ─────────────────────────────────────────── 5. 发布后置契约验收（只读）
+  # 只跑 conformance 的 L0/L7：两轨 /health + 401/403 信封，不部署、不写库。
+  # 放在最后而不是塞进 verify：verify 依赖 SSH 与套件，门禁只依赖公网 URL。
+  conformance:
+    name: 发布后置契约验收（L0/L7 只读）
+    needs: [verify]
+    if: ${{ always() && inputs.conformance_gate }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      CONFORMANCE_CN_BASE: http://${{ vars.DEPLOY106_HOST || secrets.DEPLOY106_HOST || '106.52.73.17' }}
+      CONFORMANCE_OVERSEAS_BASE: ${{ vars.CONFORMANCE_OVERSEAS_BASE || 'https://api.genz.ltd' }}
+      CONFORMANCE_TRACKS: ${{ inputs.conformance_tracks }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 取验收器（私仓）
+        uses: actions/checkout@v4
+        with:
+          repository: GenzLTD/conformance
+          ref: main
+          path: conformance
+          token: ${{ secrets.ORCH_TOKEN }}
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: 解析后的轨配置（不发请求）
+        run: |
+          set -uo pipefail
+          if [ "${CONFORMANCE_TRACKS}" = "both" ]; then t="cn,overseas"; else t="cn"; fi
+          python conformance/run.py --print-config --tracks "$t"
+
+      - name: L0/L7 只读验收
+        run: |
+          set -uo pipefail
+          chmod +x scripts/conformance-gate.sh
+          ./scripts/conformance-gate.sh
+
+      - name: 证据（report.md / report.json）
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: conformance-report-${{ github.run_id }}
+          path: |
+            conformance/report.md
+            conformance/report.json
+          if-no-files-found: warn

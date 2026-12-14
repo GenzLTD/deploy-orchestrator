@@ -20,6 +20,22 @@
 
 ---
 
+### 2026-12-14 发布后置只读门禁（L0/L7）
+
+| 项 | 状态 |
+|---|---|
+| `conformance` job | ✅ 挂在 `deploy-all.yml` 末尾（`needs: [verify]`、`always()`、默认开） |
+| 输入 | `conformance_gate`（bool）/ `conformance_tracks`（`cn` / `both`） |
+| 本地等价 | `scripts/conformance-gate.sh`（`CONFORMANCE_DIR` 指向验收器仓） |
+| 验收器改动 | conformance 仓：`${VAR:-默认值}` 插值、`--tracks`、`--prod`、`--print-config` |
+| 实测 | 2026-12-14 `--only L0,L7 --prod --tracks cn` → PASS；106 `looma_sha=6a92b85`、`llm_provider=deepseek` |
+| 待确认 | GitHub runner 到 `https://api.genz.ltd` 的可达性（本机取不到；单轨默认不依赖） |
+
+**边界**：门禁只证明"服务在 + 鉴权边界在"，不证明业务成功路径；L1–L6 仍只在联调态跑。
+**不用改 expectation 变绿**：`manifest.tracks.expect` 是产品口径，改它等于把门禁改成橡皮图章。
+
+---
+
 **原交接（2026-11-10）**：以下 5 项修复与真链路验证由 Mac 侧执行，Dell 侧不再跟进。
 
 ---
