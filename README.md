@@ -58,7 +58,7 @@ gh repo create GenzLTD/deploy-orchestrator --private --source=. --push
 
 | 名称 | 类型 | 说明 |
 |---|---|---|
-| `ORCH_TOKEN` | Secret | 对 `GenzLTD/thomas-core` 与 `GenzLTD/looma-zervi` 具备 **Actions: read+write** 的令牌；classic PAT 用 `repo` + `workflow` 两个 scope |
+| `ORCH_TOKEN` | Secret | 对 `GenzLTD/thomas-core`、`GenzLTD/looma-zervi` 具备 **Actions: read+write**；**还必须能读 `GenzLTD/conformance`（Contents: read）**，否则发布后置门禁的 checkout 会 403。classic PAT 用 `repo` + `workflow` 两个 scope 即全覆盖；fine-grained PAT 要逐仓勾选并给 conformance 加 `Contents: read` |
 
 `GITHUB_TOKEN` 不能触发别的仓的 workflow，所以必须有 `ORCH_TOKEN`。
 
@@ -147,6 +147,28 @@ CONFORMANCE_TRACKS=both ./scripts/conformance-gate.sh
 `both` 时两轨区域期望（`vultr/openai/qcc_configured=false`）与 `cn` 不同，把海外轨指错地址会立刻红——这是预期。
 
 报告：`conformance/report.md`（同时追加到 job summary）与 `report.json`（artifact）。每类 FAIL 的处置见 conformance 仓 `docs/POST_RELEASE_GATE.md` §五。
+
+### 首次上线前的三项确认
+
+不需要新配 runner（`ubuntu-latest` + `actions/setup-python@v5` 由 GitHub 托管），也不需要新变量。只需确认：
+
+```bash
+# ① ORCH_TOKEN 能读验收器仓（用同一个 PAT 在本机跑，输出应为 GenzLTD/conformance）
+GH_TOKEN=<ORCH_TOKEN> gh api repos/GenzLTD/conformance --jq '.full_name + " private=" + (.private|tostring)'
+
+# ② 合并顺序：conformance 先于 deploy-orchestrator 进 main
+#    （job 取 conformance@main；main 上还没有 --prod 时，job 会以 "unrecognized arguments" 失败）
+
+# ③ 合并后先跑一次只验不部署（门禁会跟着跑）
+gh workflow run deploy-all.yml -R GenzLTD/deploy-orchestrator -f verify_only=true -f conformance_tracks=cn
+gh run watch -R GenzLTD/deploy-orchestrator
+```
+
+可选：只有海外轨地址**不是**默认 `https://api.szbolent.com` 时才需要设变量。
+
+```bash
+gh variable set CONFORMANCE_OVERSEAS_BASE -R GenzLTD/deploy-orchestrator --body https://api.szbolent.com
+```
 
 ## Stack 清单与本地探测
 

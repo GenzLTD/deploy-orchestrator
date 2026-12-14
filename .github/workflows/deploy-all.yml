@@ -321,8 +321,10 @@ jobs:
   # 放在最后而不是塞进 verify：verify 依赖 SSH 与套件，门禁只依赖公网 URL。
   conformance:
     name: 发布后置契约验收（L0/L7 只读）
-    needs: [verify]
-    if: ${{ always() && inputs.conformance_gate }}
+    needs: [preflight, verify]
+    # preflight 失败 = 根本没部署（配置缺失/有并发部署被拦），此时再验线上只会给出与本次发布无关的结论，故不跑。
+    # verify 失败仍要跑：那是"部署了但验收红"，门禁的独立证据更有价值。
+    if: ${{ always() && inputs.conformance_gate && needs.preflight.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 8
     env:

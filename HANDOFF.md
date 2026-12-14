@@ -31,6 +31,7 @@
 | 实测 | 2026-12-14 `--only L0,L7 --prod --tracks cn` → PASS；106 `looma_sha=6a92b85`、`llm_provider=deepseek` |
 | 域名迁移 | 2026-12-14：`api.genz.ltd` → `api.szbolent.com`（旧域名已无 A 记录），两仓默认值/文档已统一 |
 | 待确认 | `api.szbolent.com` 当前 A 记录指向 **106.52.73.17**（境内轨），该机无 443、nginx 未声明该 server_name，故 `--tracks both` 用默认值必然红；SG 侧加 server_name/证书或改 A 记录后才可用 |
+| 上线前 | ①`ORCH_TOKEN` 能读 `GenzLTD/conformance`；②conformance 先合进 main（job 取 `main`）；③`verify_only=true` 跑一次确认门禁绿 |
 
 **边界**：门禁只证明"服务在 + 鉴权边界在"，不证明业务成功路径；L1–L6 仍只在联调态跑。
 **不用改 expectation 变绿**：`manifest.tracks.expect` 是产品口径，改它等于把门禁改成橡皮图章。
