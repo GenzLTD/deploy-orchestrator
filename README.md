@@ -127,7 +127,7 @@ gh workflow run deploy-all.yml -R GenzLTD/deploy-orchestrator \
 | 未 active | 4 个单元都必须 `active` | 红 |
 | `looma sha` / `core sha` 稳定 | `/health` **连续两次取到同一 `git_commit`** 才算数，最长等 60s（12 × 5s） | 不稳即红 |
 | 门户 | `Host: szbolent.com` → `/` 必须 `200` | 非 200 红 |
-| 门面回环 `/` | `404` = 默认 server 未泄漏门户（**预期**，团队看板未实现）；`200` = 看板已上线（仅回环可见） | 通过 |
+| 门面回环 `/` | `404` = 默认 server 未泄漏门户（看板未上线 / 旧进程）；`200` = 团队看板已上线（仅回环可见）。两者共同点：门户没泄漏给 IP 直连 | 通过 |
 | 门面回环 `/`（异常面） | `403` = 回环限源把本机也拒了；`5xx` = 反代上游断；`000` = nginx 不响应 | 红 |
 | 信号队列 | `dlq` / `pending` 只 `::warning::` | 不判死 |
 | 监听 | `:5300` 落 `0.0.0.0` 只 `::warning::`（stack 对齐项 A） | 不判死 |
@@ -138,6 +138,9 @@ gh workflow run deploy-all.yml -R GenzLTD/deploy-orchestrator \
 
 `BOARD` 的口径由 nginx 结构决定：80 的 `default_server` 是 `looma.conf`（`server_name _`），`/` 只对回环放行并反代 `:5200`，其余 `return 404`。
 所以 `Host: 127.0.0.1` 拿到 `404` 是"没把门户泄漏给 IP 直连"，不是故障；这套探针要抓的是"nginx/上游断了"或"限源白名单被改坏"。
+
+实测（2026-12-14 全链路 run `49242542562`）：**同一份 `looma.conf` 下两种值都出现过**——`07:22` 读到 `404`（当时线上还是旧进程，`/` 无路由），`08:16` 起的预检与验收都是 `200`（换成带团队看板的新构建后 `/` 有路由）。
+所以这条**只判 `403`/`5xx`/`000`**：断言 `404` 会在看板上线当天误红，断言 `200` 会在看板未上线时误红，而这两件事都不代表故障。
 
 ## 发布后置契约验收（只读）
 
@@ -231,7 +234,7 @@ export DEPLOY106_HOST_FINGERPRINT="SHA256:..."
 
 ## 变更记录
 
-- v1.3（2026-12-14）：`verify` 两项口径收紧——①`/health` 的 sha 改为**连续两次一致**才认（最长 60s），消掉"部署报 success 但进程还没换"的读窗口（实测差 27s）；②`BOARD`（门面回环 `/`）由"只打印"改为断言：`403`/`5xx`/`000` 判红，`404`（默认 server 未泄漏门户）与 `200`（团队看板已上线）通过。另：`conformance` job 改 `needs: [preflight, verify]` + `preflight` 必须成功，`CONFORMANCE_DIR` 显式指向 checkout 路径。
+- v1.3（2026-12-14）：`verify` 两项口径收紧——①`/health` 的 sha 改为**连续两次一致**才认（最长 60s），消掉"部署报 success 但进程还没换"的读窗口（实测差 27s）；②`BOARD`（门面回环 `/`）由"只打印"改为断言：`403`/`5xx`/`000` 判红，`404`（默认 server 未泄漏门户）与 `200`（团队看板已上线）通过。另：`conformance` job 改 `needs: [preflight, verify]` + `preflight` 必须成功，`CONFORMANCE_DIR` 显式指向 checkout 路径。**回归**（run `49242542562`，head `5e76ebe`，全链路 + `restart_services=true`）6/6 绿：`STABLE_LOOMA=1`/`STABLE_CORE=1`、`WAIT_*=5s`、重启后三服务 `active`、门禁 7 PASS / 5 SKIP / 0 FAIL、`BIND=127.0.0.1:5300`（stack 对齐项 A 已落）。
 - v1.2（2026-12-14）：发布后置只读门禁——`conformance` job（L0/L7：双轨 `/health` + 401/403 信封）、`scripts/conformance-gate.sh`、`conformance_gate` / `conformance_tracks` 输入。单轨默认 `cn`，避免 SG 旧 pin 造成假红。
 - v1.1（2026-11-16）：stack 对齐迭代——`stack/106.stack.json`、`stack-status` / `sync-kit`、infra 段先同步套件、nginx 门面回环限源（kit 2.4.0）、验收增加 `:5300` 绑定与门面探测；范围文档入仓。
 - v1（2026-11-10）：首版。preflight → core（含 gfcc 钉）→ looma → infra → verify。
