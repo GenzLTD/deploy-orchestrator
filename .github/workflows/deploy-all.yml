@@ -328,6 +328,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     env:
+      CONFORMANCE_DIR: ${{ github.workspace }}/conformance
       CONFORMANCE_CN_BASE: http://${{ vars.DEPLOY106_HOST || secrets.DEPLOY106_HOST || '106.52.73.17' }}
       CONFORMANCE_OVERSEAS_BASE: ${{ vars.CONFORMANCE_OVERSEAS_BASE || 'https://api.szbolent.com' }}
       CONFORMANCE_TRACKS: ${{ inputs.conformance_tracks }}

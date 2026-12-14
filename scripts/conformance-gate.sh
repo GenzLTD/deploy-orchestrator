@@ -11,7 +11,8 @@
 #   CONFORMANCE_DIR=/path/to/conformance ./scripts/conformance-gate.sh
 #
 # 环境：
-#   CONFORMANCE_DIR            验收器仓路径（默认与 deploy-orchestrator 并列的 ../conformance）
+#   CONFORMANCE_DIR            验收器仓路径（默认自动找：先 ../conformance 并列 clone，再 ./conformance
+#                              —— 后者是 CI 里 actions/checkout 到仓库内的排布）
 #   CONFORMANCE_TRACKS         cn | both（默认 cn；both 要求两轨 pin 已对齐）
 #   CONFORMANCE_CN_BASE        默认 http://${DEPLOY106_HOST:-106.52.73.17}
 #   CONFORMANCE_OVERSEAS_BASE  默认 https://api.szbolent.com
@@ -22,7 +23,14 @@ set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
 repo_root="$(cd "${here}/.." && pwd)"
-conf_dir="${CONFORMANCE_DIR:-${repo_root}/../conformance}"
+# 验收器仓定位：显式 CONFORMANCE_DIR > 兄弟目录（本地两仓并列）> 仓库内子目录（CI checkout 到 path: conformance）
+if [ -n "${CONFORMANCE_DIR:-}" ]; then
+  conf_dir="${CONFORMANCE_DIR}"
+elif [ -f "${repo_root}/../conformance/run.py" ]; then
+  conf_dir="${repo_root}/../conformance"
+else
+  conf_dir="${repo_root}/conformance"
+fi
 tracks="${CONFORMANCE_TRACKS:-cn}"
 py="${PYTHON:-python3}"
 
@@ -33,7 +41,7 @@ case "$tracks" in
 esac
 
 if [ ! -f "${conf_dir}/run.py" ]; then
-  echo "::error::找不到 ${conf_dir}/run.py（用 CONFORMANCE_DIR 指定验收器仓，或把两仓并列 clone）" >&2
+  echo "::error::找不到 ${conf_dir}/run.py（用 CONFORMANCE_DIR 指定验收器仓；或把两仓并列 clone；或 checkout 到本仓 conformance/ 子目录）" >&2
   exit 2
 fi
 command -v "$py" >/dev/null 2>&1 || { echo "::error::找不到解释器 ${py}" >&2; exit 2; }
