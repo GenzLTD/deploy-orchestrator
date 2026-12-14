@@ -131,6 +131,7 @@ jobs:
           echo "CORE=$(curl -s -m 5 http://127.0.0.1:5300/health | tr -d '\n' | sed -n 's/.*"git_commit": *"\([0-9a-f]\{7\}\).*/\1/p' | head -1)"
           echo "GFCC=$(basename "$(readlink -f /home/ubuntu/gfcc-kernel/current 2>/dev/null)" 2>/dev/null | cut -c1-7)"
           echo "PORTAL=$(curl -s -m 5 -o /dev/null -w '%{http_code}' -H 'Host: szbolent.com' http://127.0.0.1/)"
+          # 门面回环的判红口径在 verify 段（403/5xx/000 才红）。这里是发布前快照，只记录不断言。
           echo "BOARD=$(curl -s -m 5 -o /dev/null -w '%{http_code}' http://127.0.0.1/)"
           echo "BIND5300=$(ss -ltn | awk '$4 ~ /:5300$/ {print $4; exit}')"
           echo "KIT_SHA=$(sha256sum /home/ubuntu/106-deploy-kit/bootstrap.sh 2>/dev/null | cut -c1-16)"
@@ -267,8 +268,29 @@ jobs:
             [ "$st" = "active" ] || bad="$bad $s($st)"
           done
           echo "INACTIVE=${bad:-(none)}"
-          echo "LOOMA=$(curl -s -m 5 http://127.0.0.1:5200/health | tr -d '\n' | sed -n 's/.*"git_commit": *"\([0-9a-f]\{7\}\).*/\1/p' | head -1)"
-          echo "CORE=$(curl -s -m 5 http://127.0.0.1:5300/health | tr -d '\n' | sed -n 's/.*"git_commit": *"\([0-9a-f]\{7\}\).*/\1/p' | head -1)"
+
+          # 重启窗口内 /health 可能仍由旧进程应答（deploy 报完 success ≠ 新进程已在服务）。
+          # 取连续两次一致才认；最长 60s（12 次 × 5s）。未稳定时 STABLE_*=0，由 CI 侧判红。
+          sha_of() { curl -s -m 5 "$1" | tr -d '\n' | sed -n 's/.*"git_commit": *"\([0-9a-f]\{7,40\}\)".*/\1/p' | head -1; }
+          stable_sha() {  # $1=LOOMA|CORE  $2=/health url
+            prev=""; cur=""; n=0
+            while [ "$n" -lt 12 ]; do
+              cur=$(sha_of "$2")
+              if [ -n "$cur" ] && [ "$cur" = "$prev" ]; then
+                echo "$1=$(echo "$cur" | cut -c1-7)"
+                echo "STABLE_$1=1"
+                echo "WAIT_$1=$((n*5))s"
+                return 0
+              fi
+              prev="$cur"; n=$((n+1)); sleep 5
+            done
+            echo "$1=$(echo "$prev" | cut -c1-7)"
+            echo "STABLE_$1=0"
+            echo "WAIT_$1=$((n*5))s"
+            return 1
+          }
+          stable_sha LOOMA http://127.0.0.1:5200/health || :
+          stable_sha CORE  http://127.0.0.1:5300/health || :
           echo "PORTAL=$(curl -s -m 5 -o /dev/null -w '%{http_code}' -H 'Host: szbolent.com' http://127.0.0.1/)"
           echo "OUTBOX=$(sqlite3 -readonly /home/ubuntu/looma/data/looma.db 'select group_concat(status||":"||n) from (select status,count(*) n from signal_outbox group by status)' 2>/dev/null || echo 'n/a')"
           echo "BIND=$(ss -ltn | awk '$4 ~ /:(5200|5211|5300)$/ {print $4}' | tr '\n' ' ')"
@@ -284,6 +306,29 @@ jobs:
           fi
           portal=$(printf '%s\n' "$L" | sed -n 's/^PORTAL=//p')
           [ "$portal" = "200" ] || { echo "::error::门户返回 $portal"; fail=1; }
+
+          # SHA 稳定性：verify 之前刚跑过 infra（可能重启服务），deploy 报 success 也不代表新进程已在服务。
+          # 取不到两次一致 = 该值不可信。这里只判「稳不稳」，不判「对不对」（对错归门禁按 expect 判）。
+          for k in LOOMA CORE; do
+            st=$(printf '%s\n' "$L" | sed -n "s/^STABLE_${k}=//p")
+            if [ "$st" != "1" ]; then
+              echo "::error::${k} /health 60s 内未稳定（重启窗口里反复取到不同 SHA），本次 sha 值不可信"
+              fail=1
+            fi
+          done
+
+          # 门面回环 /（Host: 127.0.0.1 落到 nginx default_server = looma 站点，不是门户站点）
+          #   200 = 团队看板已上线（仅回环可见）        404 = 默认 server 未泄漏门户，看板未实现（预期）
+          #   403 = 回环限源把本机也拒了（allow 127.0.0.1 失效）  5xx/000 = 上游或 nginx 断
+          board=$(printf '%s\n' "$L" | sed -n 's/^BOARD=//p')
+          case "$board" in
+            200) echo "门面回环=200：团队看板已上线（仅回环可见），未泄漏门户" ;;
+            404) echo "门面回环=404：默认 server 未泄漏门户；团队看板未实现，属预期" ;;
+            403) echo "::error::门面回环 403：回环限源把本机也拒了（nginx allow 127.0.0.1 失效）"; fail=1 ;;
+            5*)  echo "::error::门面回环 $board：反代上游断"; fail=1 ;;
+            000|"") echo "::error::门面回环不可达（nginx 未响应）"; fail=1 ;;
+            *)   echo "::warning::门面回环非常规状态码 $board" ;;
+          esac
 
           bind=$(printf '%s\n' "$L" | sed -n 's/^BIND=//p')
           case "$bind" in
@@ -304,8 +349,10 @@ jobs:
             printf '%s\n' "$L" | sed -n 's/^INACTIVE=/| 未 active | /p' | sed 's/$/ |/'
             printf '%s\n' "$L" | sed -n 's/^LOOMA=/| looma sha | /p' | sed 's/$/ |/'
             printf '%s\n' "$L" | sed -n 's/^CORE=/| core sha | /p' | sed 's/$/ |/'
+            printf '%s\n' "$L" | sed -n 's/^STABLE_LOOMA=/| looma sha 稳定 | /p' | sed 's/$/ |/'
+            printf '%s\n' "$L" | sed -n 's/^STABLE_CORE=/| core sha 稳定 | /p' | sed 's/$/ |/'
             printf '%s\n' "$L" | sed -n 's/^PORTAL=/| 门户 | /p' | sed 's/$/ |/'
-            printf '%s\n' "$L" | sed -n 's#^BOARD=#| 门面回环 / | #p' | sed 's/$/ |/'
+            printf '%s\n' "$L" | sed -n 's#^BOARD=#| 门面回环 /（200=看板在 / 404=未泄漏） | #p' | sed 's/$/ |/'
             printf '%s\n' "$L" | sed -n 's/^OUTBOX=/| 信号队列 | /p' | sed 's/$/ |/'
             printf '%s\n' "$L" | sed -n 's/^BIND=/| 监听 | /p' | sed 's/$/ |/'
             echo ""

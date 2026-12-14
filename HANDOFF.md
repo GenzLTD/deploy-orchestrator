@@ -24,7 +24,7 @@
 
 | 项 | 状态 |
 |---|---|
-| `conformance` job | ✅ 挂在 `deploy-all.yml` 末尾（`needs: [verify]`、`always()`、默认开） |
+| `conformance` job | ✅ 挂在 `deploy-all.yml` 末尾（`needs: [preflight, verify]`、`always()`、`preflight` 必须 success 才跑、默认开） |
 | 输入 | `conformance_gate`（bool）/ `conformance_tracks`（`cn` / `both`） |
 | 本地等价 | `scripts/conformance-gate.sh`（`CONFORMANCE_DIR` 指向验收器仓） |
 | 验收器改动 | conformance 仓：`${VAR:-默认值}` 插值、`--tracks`、`--prod`、`--print-config` |
@@ -35,6 +35,21 @@
 
 **边界**：门禁只证明"服务在 + 鉴权边界在"，不证明业务成功路径；L1–L6 仍只在联调态跑。
 **不用改 expectation 变绿**：`manifest.tracks.expect` 是产品口径，改它等于把门禁改成橡皮图章。
+
+---
+
+### 2026-12-14 续（真 CI 两轮回归 + 两项口径收紧）
+
+两仓都已进 `main`（conformance `a283e4d`、deploy-orchestrator `eee5f3f`），并在真 CI 跑过：`49233270955`（`verify_only=true`，门禁 12 PASS）与 `49234047295`（全链路 6/6 绿，core `7288053`、looma `62cfa101`、kit 2.4.0 无漂移）。
+
+| 项 | 状态 |
+|---|---|
+| CI-only bug：`conformance-gate.sh` 找 `../conformance` | ✅ 已修。`actions/checkout` 用 `path: conformance`，目录在 `$GITHUB_WORKSPACE` 里而不是同级；改为三级解析（`CONFORMANCE_DIR` → `../conformance` → `./conformance`），workflow 显式给 `CONFORMANCE_DIR` |
+| 读窗口竞态：verify 取到旧 SHA | ✅ 已修。`/health` 改为**连续两次一致**才认（12 × 5s，最长 60s），未稳定 `STABLE_*=0` 由 CI 判红；SHA 对错仍归门禁判 |
+| `BOARD=404` 只打印不断言 | ✅ 已定口径。80 的 `default_server` 是 `looma.conf`（`server_name _`），`/` 仅回环反代 `:5200`，其余 `return 404` → `404` = 未泄漏门户（预期）、`200` = 团队看板上线（仅回环）；`403`/`5xx`/`000` 判红 |
+| `restart_services=true` 那条路 | ⏳ 未测（`systemctl restart` 才让新单元进进程）。下次全链路带 `-f restart_services=true` 一起验 |
+| `conformance_tracks=both` | ⏳ 仍红且属预期：`api.szbolent.com` 的 A 指向 106（无 443、nginx 未声明该 `server_name`），SG 侧未就绪。不在验收器里放宽 |
+| Actions Node20 弃用告警 | ⏳ 3 仓 9 处（`checkout@v4` / `setup-python@v5` / `upload-artifact@v4`），现在只是 warning，到期会红 |
 
 ---
 

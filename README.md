@@ -120,6 +120,25 @@ gh workflow run deploy-all.yml -R GenzLTD/deploy-orchestrator \
 | `verify` | 套件 `verify` + 服务/门户/队列/绑定汇总 | 失败即整条红，`::error::` 点名 |
 | `conformance` | 发布后置只读契约验收（L0/L7）：两轨 `/health` + 401/403 信封 | 失败即整条红；报告进 job summary 与 artifact |
 
+### 验收判红口径（`verify`）
+
+| 项 | 判据 | 结论 |
+|---|---|---|
+| 未 active | 4 个单元都必须 `active` | 红 |
+| `looma sha` / `core sha` 稳定 | `/health` **连续两次取到同一 `git_commit`** 才算数，最长等 60s（12 × 5s） | 不稳即红 |
+| 门户 | `Host: szbolent.com` → `/` 必须 `200` | 非 200 红 |
+| 门面回环 `/` | `404` = 默认 server 未泄漏门户（**预期**，团队看板未实现）；`200` = 看板已上线（仅回环可见） | 通过 |
+| 门面回环 `/`（异常面） | `403` = 回环限源把本机也拒了；`5xx` = 反代上游断；`000` = nginx 不响应 | 红 |
+| 信号队列 | `dlq` / `pending` 只 `::warning::` | 不判死 |
+| 监听 | `:5300` 落 `0.0.0.0` 只 `::warning::`（stack 对齐项 A） | 不判死 |
+
+**为什么 SHA 要"稳定"**：`core` / `looma` 的 deploy job 报 success 只代表那仓 CI 结束，宿主上换进程还有窗口（实测曾差 27s）。
+`verify` 取到旧 SHA、紧接着门禁取到新 SHA，两边结论会打架。所以这里只接受**连续两次一致**的值，并把它当作"验收时线上是什么版本"的唯一记录；
+**SHA 对不对归门禁按 `manifest.tracks.expect` 判**，`verify` 不重复判对错。
+
+`BOARD` 的口径由 nginx 结构决定：80 的 `default_server` 是 `looma.conf`（`server_name _`），`/` 只对回环放行并反代 `:5200`，其余 `return 404`。
+所以 `Host: 127.0.0.1` 拿到 `404` 是"没把门户泄漏给 IP 直连"，不是故障；这套探针要抓的是"nginx/上游断了"或"限源白名单被改坏"。
+
 ## 发布后置契约验收（只读）
 
 `deploy-all.yml` 末尾的 `conformance` job 只跑 conformance 仓的 **L0/L7**：两轨 `/health` + 无授权 401/403 信封逐字比对。
@@ -212,6 +231,7 @@ export DEPLOY106_HOST_FINGERPRINT="SHA256:..."
 
 ## 变更记录
 
+- v1.3（2026-12-14）：`verify` 两项口径收紧——①`/health` 的 sha 改为**连续两次一致**才认（最长 60s），消掉"部署报 success 但进程还没换"的读窗口（实测差 27s）；②`BOARD`（门面回环 `/`）由"只打印"改为断言：`403`/`5xx`/`000` 判红，`404`（默认 server 未泄漏门户）与 `200`（团队看板已上线）通过。另：`conformance` job 改 `needs: [preflight, verify]` + `preflight` 必须成功，`CONFORMANCE_DIR` 显式指向 checkout 路径。
 - v1.2（2026-12-14）：发布后置只读门禁——`conformance` job（L0/L7：双轨 `/health` + 401/403 信封）、`scripts/conformance-gate.sh`、`conformance_gate` / `conformance_tracks` 输入。单轨默认 `cn`，避免 SG 旧 pin 造成假红。
 - v1.1（2026-11-16）：stack 对齐迭代——`stack/106.stack.json`、`stack-status` / `sync-kit`、infra 段先同步套件、nginx 门面回环限源（kit 2.4.0）、验收增加 `:5300` 绑定与门面探测；范围文档入仓。
 - v1（2026-11-10）：首版。preflight → core（含 gfcc 钉）→ looma → infra → verify。
