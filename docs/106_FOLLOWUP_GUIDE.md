@@ -73,7 +73,7 @@ nginx 意图：App 继续打 `/v1/*` + `/health`；团队看板仅回环可见�
 
 ### 1.4 与 SG 的关系（勿混）
 
-| | 106 | SG `api.genz.ltd` / `139.180.184.25` |
+| | 106 | SG `api.szbolent.com` / `139.180.184.25` |
 |---|---|---|
 | 形态 | **systemd 三件套**：looma + thomas-core + gfcc-kernel（无业务 Docker 容器） | **Docker**：`looma-backend` + `gfcc-kernel` + redis + chromadb；**无**本机 `:5300` thomas 进程 |
 | 轨 | `deploy_track=looma` · CN | `vultr` · `stack-v0.1.20` |
