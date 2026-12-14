@@ -129,7 +129,7 @@ gh workflow run deploy-all.yml -R GenzLTD/deploy-orchestrator \
 |---|---|
 | `conformance_gate`（默认 `true`） | 关掉则完全跳过 |
 | `conformance_tracks`（`cn` / `both`，默认 `cn`） | `cn` 只验 106；`both` 要求两轨 pin 已对齐，否则 `looma_sha` 必然红 |
-| `CONFORMANCE_OVERSEAS_BASE`（Variable，可选） | 海外轨地址，默认 `https://api.genz.ltd` |
+| `CONFORMANCE_OVERSEAS_BASE`（Variable，可选） | 海外轨地址，默认 `https://api.szbolent.com`（2026-12 起，`api.genz.ltd` 已废弃） |
 | `DEPLOY106_HOST`（Variable） | 复用，拼成 `http://<host>` 作为大陆轨 |
 | `ORCH_TOKEN` | 需能读私仓 `GenzLTD/conformance`（classic PAT 的 `repo` 已覆盖；fine-grained 需加该仓 `Contents: read`） |
 

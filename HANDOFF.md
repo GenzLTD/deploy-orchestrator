@@ -29,7 +29,8 @@
 | 本地等价 | `scripts/conformance-gate.sh`（`CONFORMANCE_DIR` 指向验收器仓） |
 | 验收器改动 | conformance 仓：`${VAR:-默认值}` 插值、`--tracks`、`--prod`、`--print-config` |
 | 实测 | 2026-12-14 `--only L0,L7 --prod --tracks cn` → PASS；106 `looma_sha=6a92b85`、`llm_provider=deepseek` |
-| 待确认 | GitHub runner 到 `https://api.genz.ltd` 的可达性（本机取不到；单轨默认不依赖） |
+| 域名迁移 | 2026-12-14：`api.genz.ltd` → `api.szbolent.com`（旧域名已无 A 记录），两仓默认值/文档已统一 |
+| 待确认 | `api.szbolent.com` 当前 A 记录指向 **106.52.73.17**（境内轨），该机无 443、nginx 未声明该 server_name，故 `--tracks both` 用默认值必然红；SG 侧加 server_name/证书或改 A 记录后才可用 |
 
 **边界**：门禁只证明"服务在 + 鉴权边界在"，不证明业务成功路径；L1–L6 仍只在联调态跑。
 **不用改 expectation 变绿**：`manifest.tracks.expect` 是产品口径，改它等于把门禁改成橡皮图章。

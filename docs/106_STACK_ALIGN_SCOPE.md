@@ -49,7 +49,7 @@
 | 灌真岗位 / 题库 / 清 mock | **容忍 mock** |
 | 整机照搬 SG compose（撤 systemd 三件套） | SG 无 thomas；106 一本账 drop-in 未设计进海外栈 |
 | 公开门面 HTML / `/v1/endpoints` | 私密通道已定 |
-| 改 SG 现网 / 动 `api.genz.ltd` | 范围仅 106 |
+| 改 SG 现网 / 动 `api.szbolent.com` | 范围仅 106 |
 | 把 gfcc 上游「智能体全栈 compose」当 106 现网 | 与当前 `gfcc-kernel` 单进程不是同一产物 |
 
 ### 3.3 刻意后置（留给 deploy 专属仓迭代）

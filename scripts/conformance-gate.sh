@@ -14,7 +14,7 @@
 #   CONFORMANCE_DIR            验收器仓路径（默认与 deploy-orchestrator 并列的 ../conformance）
 #   CONFORMANCE_TRACKS         cn | both（默认 cn；both 要求两轨 pin 已对齐）
 #   CONFORMANCE_CN_BASE        默认 http://${DEPLOY106_HOST:-106.52.73.17}
-#   CONFORMANCE_OVERSEAS_BASE  默认 https://api.genz.ltd
+#   CONFORMANCE_OVERSEAS_BASE  默认 https://api.szbolent.com
 #   PYTHON                     解释器（默认 python3）
 # 退出码：0=通过，1=有 FAIL，2=参数/环境错误
 # ============================================================================
@@ -39,7 +39,7 @@ fi
 command -v "$py" >/dev/null 2>&1 || { echo "::error::找不到解释器 ${py}" >&2; exit 2; }
 
 export CONFORMANCE_CN_BASE="${CONFORMANCE_CN_BASE:-http://${DEPLOY106_HOST:-106.52.73.17}}"
-export CONFORMANCE_OVERSEAS_BASE="${CONFORMANCE_OVERSEAS_BASE:-https://api.genz.ltd}"
+export CONFORMANCE_OVERSEAS_BASE="${CONFORMANCE_OVERSEAS_BASE:-https://api.szbolent.com}"
 
 echo "── 发布后置契约验收（只读）"
 echo "   验收器：${conf_dir}/run.py"
