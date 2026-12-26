@@ -5,6 +5,19 @@
 **状态**：仓已建；2026-11-16 起在本仓落地 stack 清单、sync-kit、门面限源（kit 2.4.0）  
 **范围**：[`docs/106_STACK_ALIGN_SCOPE.md`](docs/106_STACK_ALIGN_SCOPE.md)
 
+### 2026-12-27 续（发布口径与默认护栏）
+
+| 项 | 状态 |
+|---|---|
+| 发布口径 | ✅ 日常发布**不走本仓**：应用仓 `push main` 自动触发各自 `deploy-106.yml`；`deploy-all` 仅换机 / 灾备 / 全链路回归显式调用（README 文首 + 用法段、workflow 头注释已写） |
+| `looma_ref` 默认 | ✅ `feat/core-selfcontained` → **`main`**（旧默认指向 `62cfa10`，照文档跑一次会回滚现网 `5866c7a`） |
+| `run_infra` 默认 | ✅ `true` → **`false`**（`bootstrap.sh infra` 会按仓内模板覆盖机器上手工改过的 nginx 站点，含 12-27 新增的 `/j/` 段） |
+| `preflight` 陈旧性检查 | ✅ 新增：读现网 `/health` 完整 sha，与 `looma_ref`/`looma_sha` 目标做 `compare`；`behind`/`diverged` 即 `::error::` 阻断，`identical`/`ahead` 放行 |
+
+依据（12-27 只读盘点）：`deploy-all` 最后一次 `2026-12-14T08:16:19Z`，此后 13 天 0 次；同期 `looma-zervi/deploy-106` 自主 `push main` 17 次（15 绿 / 2 红）。`README.md` 已知边界亦载「手动跑某一仓 deploy 时编排层看不见」。⇒ 编排层缺的不是部署权，是观测 / 事后验收权；发布后置 `conformance` 门禁目前仍绑在 `deploy-all` 上，解绑属后续批次。
+
+本批**走 PR**，未跑任何流水线、未部署、未连 106 写操作。
+
 ### 2026-11-16 续（编排仓迭代，未改项目仓）
 
 | 项 | 状态 |

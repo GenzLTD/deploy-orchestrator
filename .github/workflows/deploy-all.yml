@@ -8,6 +8,9 @@
 #   - 基础设施仍由 infra/（= 106-deploy-kit）的 bootstrap.sh 完成（幂等）
 #   - 本工作流只负责「按顺序调、等到结束、把结果摊在一张表上」
 #
+# 发布口径（2026-12-27）：日常发布不走本仓 —— 应用仓 push main 自动触发各自的 deploy-106.yml。
+# 本工作流仅用于换机 / 灾备 / 全链路回归等需要显式按顺序重放的场景。
+#
 # 需要配的东西见 README.md「首次上线」一节。
 
 name: deploy-all
@@ -28,9 +31,9 @@ on:
         required: false
         default: ''
       looma_ref:
-        description: 'looma-zervi 分支'
+        description: 'looma-zervi 分支（默认 main；旧分支会回滚现网，preflight 会拦）'
         required: false
-        default: 'feat/core-selfcontained'
+        default: 'main'
       looma_sha:
         description: 'looma 指定 commit（留空 = 分支头，会先跑测试）'
         required: false
@@ -44,9 +47,9 @@ on:
         type: boolean
         default: false
       run_infra:
-        description: '跑基础设施（幂等写 systemd/nginx/env 骨架）'
+        description: '跑基础设施（幂等写 systemd/nginx/env 骨架）。默认关：bootstrap 会按仓内模板覆盖机器上手工改过的 nginx 站点'
         type: boolean
-        default: true
+        default: false
       restart_services:
         description: 'infra 后重启三服务（新单元/新内核只有重启才进进程）'
         type: boolean
@@ -121,6 +124,7 @@ jobs:
           fi
 
       - name: 线上现状 + 套件版本核对 + stack 清单
+        id: snapshot
         run: |
           set -uo pipefail
           chmod +x scripts/106.sh
@@ -128,6 +132,7 @@ jobs:
           echo "HOST=$(hostname)"
           echo "UPTIME=$(uptime -s)"
           echo "LOOMA=$(curl -s -m 5 http://127.0.0.1:5200/health | tr -d '\n' | sed -n 's/.*"git_commit": *"\([0-9a-f]\{7\}\).*/\1/p' | head -1)"
+          echo "LOOMA_FULL=$(curl -s -m 5 http://127.0.0.1:5200/health | tr -d '\n' | sed -n 's/.*"git_commit": *"\([0-9a-f]\{40\}\).*/\1/p' | head -1)"
           echo "CORE=$(curl -s -m 5 http://127.0.0.1:5300/health | tr -d '\n' | sed -n 's/.*"git_commit": *"\([0-9a-f]\{7\}\).*/\1/p' | head -1)"
           echo "GFCC=$(basename "$(readlink -f /home/ubuntu/gfcc-kernel/current 2>/dev/null)" 2>/dev/null | cut -c1-7)"
           echo "PORTAL=$(curl -s -m 5 -o /dev/null -w '%{http_code}' -H 'Host: szbolent.com' http://127.0.0.1/)"
@@ -163,6 +168,7 @@ jobs:
             printf '%s\n' "$OUT" | sed -n 's/^HOST=/| 主机 | /p' | sed 's/$/ |/'
             printf '%s\n' "$OUT" | sed -n 's/^UPTIME=/| 开机于 | /p' | sed 's/$/ |/'
             printf '%s\n' "$OUT" | sed -n 's/^LOOMA=/| looma | /p' | sed 's/$/ |/'
+            printf '%s\n' "$OUT" | sed -n 's/^LOOMA_FULL=/| looma 完整 sha | /p' | sed 's/$/ |/'
             printf '%s\n' "$OUT" | sed -n 's/^CORE=/| thomas | /p' | sed 's/$/ |/'
             printf '%s\n' "$OUT" | sed -n 's/^GFCC=/| gfcc | /p' | sed 's/$/ |/'
             printf '%s\n' "$OUT" | sed -n 's/^PORTAL=/| 门户 HTTP | /p' | sed 's/$/ |/'
@@ -172,6 +178,37 @@ jobs:
             echo "| 套件 sha | 仓内 \`$want\` / 机器 \`$got\` |"
             echo ""
           } >> "$GITHUB_STEP_SUMMARY"
+          live=$(printf '%s\n' "$OUT" | sed -n 's/^LOOMA_FULL=//p' | head -1)
+          echo "looma_full=$live" >> "$GITHUB_OUTPUT"
+
+      - name: 目标版本陈旧性检查（防旧 ref/sha 回滚现网）
+        env:
+          ORCH_LOOMA_REF: ${{ inputs.looma_ref }}
+          ORCH_LOOMA_SHA: ${{ inputs.looma_sha }}
+          LIVE_LOOMA_SHA: ${{ steps.snapshot.outputs.looma_full }}
+        run: |
+          set -uo pipefail
+          live="$LIVE_LOOMA_SHA"
+          if [ -z "$live" ]; then
+            echo "::warning::拿不到现网 looma 完整 sha，跳过陈旧性检查"
+            exit 0
+          fi
+          target="$ORCH_LOOMA_REF"
+          [ -n "$ORCH_LOOMA_SHA" ] && target="$ORCH_LOOMA_SHA"
+          # base=现网，head=目标。behind/diverged 表示目标不含现网全部历史 ⇒ 部署即回滚
+          cmp=$(gh api "repos/GenzLTD/looma-zervi/compare/${live}...${target}" \
+                 --jq '.status + " " + (.ahead_by|tostring) + " " + (.behind_by|tostring)' 2>/dev/null || echo "unknown 0 0")
+          set -- $cmp
+          st=$1; ahead=$2; behind=$3
+          echo "目标陈旧性：现网=${live:0:7} 目标=${target:0:7} status=$st ahead=$ahead behind=$behind"
+          case "$st" in
+            behind|diverged)
+              echo "::error::目标 ${target:0:7} 落后/分叉于现网 ${live:0:7}（behind=$behind），拒绝用编排入口回滚现网。日常发布请走 looma-zervi push main；确需回滚请用应用仓自己的 deploy-106 workflow_dispatch"
+              exit 1 ;;
+            identical|ahead) echo "目标不落后于现网，放行" ;;
+            *)
+              echo "::warning::无法比较目标与现网（ref 不存在或 API 失败），请人工确认 looma_ref / looma_sha" ;;
+          esac
 
   # ─────────────────────────────────────────── 1. 契约 + 核
   core:
