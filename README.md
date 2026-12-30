@@ -2,6 +2,10 @@
 
 106（`106.52.73.17`）的**一层编排入口**。它自己不部署应用代码，只负责按正确顺序调用别人的部署、同步基础设施套件、等到结束、把结果摊成一张表。
 
+> **发布口径（2026-12-27）**：日常发布**不走本仓**——应用仓 `push main` 会自动触发各自的 `deploy-106.yml`。本仓 `deploy-all` 仅用于**换机 / 灾备 / 全链路回归**等需要显式按顺序重放的场景。编排层看不见单仓的自动/手动部署（见「已知边界」），因此不要把它当作发布入口或发布台账。
+>
+> 默认护栏：`looma_ref=main`、`run_infra=false`；`preflight` 会拦截落后/分叉于现网的目标版本。`run_infra=true` 需显式开启，且会按仓内模板覆盖机器上手工改过的 nginx 站点。
+
 **Stack 对齐（2026-11-16）**：见 [`docs/106_STACK_ALIGN_SCOPE.md`](docs/106_STACK_ALIGN_SCOPE.md) 与钉版清单 [`stack/106.stack.json`](stack/106.stack.json)。首期学 SG 的「同版 + 回环」，**仍用 systemd 三件套**（looma + thomas + gfcc），不强制 Docker；支付/mock 冻结。
 
 ## 为什么需要它
@@ -81,11 +85,13 @@ gh run watch -R GenzLTD/deploy-orchestrator
 
 跑通说明：凭据齐、指纹对得上、sudo 通、106 上的套件在。**这一步不碰任何东西**。
 
-### 4. 再全量
+### 4. 换机 / 灾备 / 全链路回归（显式调用，非日常发布）
 
 ```bash
 gh workflow run deploy-all.yml -R GenzLTD/deploy-orchestrator
 ```
+
+这一步会按 `契约 → 核 → 宿主 → 基础设施 → 验收` 重放一遍，**不是日常发布入口**（见文首发布口径）。跑之前确认：`looma_ref` 指向 `main`（默认）、`preflight` 的目标陈旧性检查会通过；`run_infra` 默认 `false`，需要重放基础设施骨架时再显式加 `-f run_infra=true`。
 
 ## 典型用法
 
@@ -102,6 +108,9 @@ gh workflow run deploy-all.yml -R GenzLTD/deploy-orchestrator -f gfcc_ref=v1.4.0
 # 部署完顺手重启，让新单元/新内核进进程
 gh workflow run deploy-all.yml -R GenzLTD/deploy-orchestrator -f restart_services=true
 
+# 显式重放基础设施骨架（默认关；会按仓内模板覆盖机器上手工改过的 nginx 站点配置）
+gh workflow run deploy-all.yml -R GenzLTD/deploy-orchestrator -f run_infra=true
+
 # 指定 commit（跳过该仓的测试门禁，慎用）
 gh workflow run deploy-all.yml -R GenzLTD/deploy-orchestrator \
   -f looma_sha=<40位sha> -f core_sha=<40位sha>
@@ -113,7 +122,7 @@ gh workflow run deploy-all.yml -R GenzLTD/deploy-orchestrator \
 
 | job | 做什么 | 失败时 |
 |---|---|---|
-| `preflight` | 配置自检、跨仓互斥检查（别的部署在跑就退出）、线上现状 + 套件 sha 核对 | 立即停，不触发任何部署 |
+| `preflight` | 配置自检、跨仓互斥检查（别的部署在跑就退出）、线上现状 + 套件 sha 核对、**目标版本陈旧性检查**（旧 ref/sha 落后或分叉于现网即拦） | 立即停，不触发任何部署 |
 | `core` | 触发 `thomas-core/deploy-106.yml` 并轮询到结束 | 停，不部署宿主（避免宿主指向旧核） |
 | `looma` | 触发 `looma-zervi/deploy-106.yml` 并轮询到结束 | 停，不进 infra |
 | `infra` | ssh 执行 `bootstrap.sh infra`（幂等：内容一致则不动） | 停，但仍进验收（看现场） |
